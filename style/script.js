@@ -1,7 +1,9 @@
 import * as THREE from "https://cdn.skypack.dev/three@0.136.0";
 import { OrbitControls } from "https://cdn.skypack.dev/three@0.136.0/examples/jsm/controls/OrbitControls";
 
-const PARTICLE_COUNT = 100000;
+const isMobile = window.innerWidth < 768;
+const PARTICLE_COUNT = isMobile ? 30000 : 100000;
+const CENTER_COUNT = Math.floor(PARTICLE_COUNT * 0.5);
 const MODE = {
     GALAXY: 0,
     FIST: 1,
@@ -24,7 +26,7 @@ for (let i = 1; i <= 29; i++) {
 let scene = new THREE.Scene();
 scene.background = new THREE.Color('#160016');
 let camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 1000);
-camera.position.set(0, 3, 30);
+camera.position.set(0, 3, isMobile ? 40 : 30);
 
 let renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -36,7 +38,7 @@ window.addEventListener("resize", () => {
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
     if (gu && gu.uTargetSize) {
-        gu.uTargetSize.value = Math.min(window.innerWidth, window.innerHeight) * 0.85;
+        gu.uTargetSize.value = Math.min(window.innerWidth, window.innerHeight) * 0.95;
     }
 });
 
@@ -56,7 +58,7 @@ let particleData = [];
 function initGalaxy() {
     for (let i = 0; i < PARTICLE_COUNT; i++) {
         let p;
-        if (i < 50000) {
+        if (i < CENTER_COUNT) {
             p = new THREE.Vector3().randomDirection().multiplyScalar(Math.random() * 0.5 + 9.5);
         } else {
             let r = 5, R = 25;
@@ -100,7 +102,7 @@ const imageParticleIndices = [];
 for (let i = 0; i < PARTICLE_COUNT; i++) {
     textureIndices[i] = Math.floor(Math.random() * 18);
     randomVals[i] = Math.random();
-    isCenter[i] = i < 50000 ? 1.0 : 0.0;
+    isCenter[i] = i < CENTER_COUNT ? 1.0 : 0.0;
     pIndices[i] = i;
 
     if (isCenter[i] < 0.5 && randomVals[i] < 0.005) {
@@ -466,18 +468,37 @@ function onResults(results) {
     canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
 
     if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        let gestures = [];
+
         for (const landmarks of results.multiHandLandmarks) {
             drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, { color: '#00FF00', lineWidth: 5 });
             drawLandmarks(canvasCtx, landmarks, { color: '#FF0000', lineWidth: 2 });
-
-            if (zoomTarget < 0.1) {
-                const handX = landmarks[9].x;
-                targetRotationY = (handX - 0.5) * -Math.PI * 1.5;
-            }
-
-            const gesture = detectGesture(landmarks);
-            handleGesture(gesture);
+            gestures.push(detectGesture(landmarks));
         }
+
+        if (zoomTarget < 0.1 && results.multiHandLandmarks.length > 0) {
+            const handX = results.multiHandLandmarks[0][9].x;
+            targetRotationY = (handX - 0.5) * -Math.PI * 1.5;
+        }
+
+        let combinedGesture = "UNKNOWN";
+        if (gestures.length === 2) {
+            const hasPinch = gestures.includes("PINCH");
+            const hasOpen = gestures.includes("OPEN");
+            if (hasPinch && hasOpen) {
+                combinedGesture = "DUAL_ZOOM";
+            } else if (gestures.includes("OPEN")) {
+                combinedGesture = "OPEN";
+            } else if (gestures.every(g => g === "FIST")) {
+                combinedGesture = "FIST";
+            }
+        } else if (gestures.length === 1) {
+            combinedGesture = gestures[0];
+            if (combinedGesture === "PINCH") combinedGesture = "PINCH_SINGLE"; // Differentiate
+        }
+
+        handleGesture(combinedGesture);
+
     } else {
         if (currentMode !== MODE.GALAXY || gu.showImages.value > 0.01) {
             handleGesture("RESTORE_GALAXY");
@@ -514,11 +535,11 @@ let zoomTarget = 0;
 function handleGesture(gesture) {
     if (gesture === "UNKNOWN") return;
     if (gesture === "OPEN" && zoomTarget > 0.5) {
-    } else if (gesture !== "PINCH") {
+    } else if (gesture !== "DUAL_ZOOM") {
         zoomTarget = 0;
     }
 
-    if (gesture === lastGesture && gesture !== "PINCH" && gesture !== "FIST" && gesture !== "RESTORE_GALAXY") return;
+    if (gesture === lastGesture && gesture !== "DUAL_ZOOM" && gesture !== "FIST" && gesture !== "RESTORE_GALAXY") return;
     lastGesture = gesture;
 
     switch (gesture) {
@@ -538,7 +559,7 @@ function handleGesture(gesture) {
                 toggleImages(true);
             }
             break;
-        case "PINCH":
+        case "DUAL_ZOOM":
             if (currentMode === MODE.IMAGES) {
                 if (zoomTarget < 0.1) {
                     let minDist = Infinity;
@@ -574,7 +595,7 @@ const hands = new Hands({
 });
 
 hands.setOptions({
-    maxNumHands: 1,
+    maxNumHands: 2,
     modelComplexity: 1,
     minDetectionConfidence: 0.5,
     minTrackingConfidence: 0.5
@@ -641,7 +662,7 @@ renderer.setAnimationLoop(() => {
     if (gu.zoomFactor.value < 0.01) {
         gu.zoomIdx.value = -1;
     }
-    if (lastGesture !== "PINCH") {
+    if (lastGesture !== "DUAL_ZOOM") {
         zoomTarget = 0.0;
     }
 
